@@ -52,8 +52,9 @@ open `?claim=<your id>` there once. Accounts are the step after that.
 Requests are built by a Claude Code scheduled task on the maintainer's PC (`bracket-requests`,
 every 8 hours). It follows `deploy/REQUEST-RUNNER.md`: fetch pending requests, run
 `deploy/research-workflow.js` (plan the criteria and size, build and check the field with
-Wikipedia pictures and verified clips, have an independent judge confirm each entry is shown in
-the version its name promises, write and fact-check a stats line and case per entry),
+Wikipedia pictures, have an independent judge settle which version of each entry is shown, then
+in chunks of twelve that run side by side find each entry's clip in that version and write its
+stats line and case, every chunk fact-checked by a second agent against the article's wikitext),
 import with `scripts/import-bracket.js`, eyeball the covers, `deploy/sync-data.sh` to publish,
 then mark the request done with the admin token (`.admin-token` locally, `ADMIN_TOKEN` in the
 service's environment on the server).

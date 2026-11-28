@@ -28,10 +28,22 @@ node -e "const fs=require('fs');console.log(JSON.stringify(fs.readdirSync('data/
 ```
 (run from `A:\bracket-battle`; run `deploy/sync-data.sh` first only if the local mirror is stale).
 
+What it does, in order: plan (Opus) -> the ranked field with Wikipedia titles and no clips (Sonnet)
+-> field check (Opus) -> version judge (Opus, 25 entries each, side by side) -> the per-entry work
+in chunks of 12 that run side by side: the clip of the version the judge settled, the stats line
+and the case (Sonnet), then that chunk's own checker (Opus), which re-verifies every clip and
+checks every stats line against the article's wikitext. A field of 100 is nine chunks, and this
+PC runs ten agents at once, so the per-entry stage takes a big field about as long as a small
+one: do not split a big request by hand. Measured 2026-11-28 on a 16-entry songs request, twice:
+about 10 minutes end to end (field check 3 to 4, version judge 1 to 2, the two chunks with their
+checkers 3 to 4).
+
 It returns one of:
-- `{ ok: true, title, criteria, media, entries: [{ name, wikiTitle, yt, stats, case, evidence, version }], cut, versionCalls, notes }`
+- `{ ok: true, title, criteria, media, entries: [{ name, wikiTitle, yt, stats, case, evidence, version, versionKind }], cut, mustHaves, versionCalls, notes }`
   for a NEW bracket (`versionCalls` = what the version judge renamed, changed, dropped or left to
-  the requester, with the reason for each);
+  the requester, and any rendition a chunk's checker had to re-pick, with the reason for each;
+  the rendition the judge merely named for a carol or other many-version entry is that entry's
+  `version`, listed once in `notes`, and is not a call);
 - `{ ok: true, amend: "<bracketId>", title, additions: [...same entry shape...], cut, notes }` when the
   request duplicates an existing bracket (the form's `relatedTo`, or the planner's judgement):
   the suggested entries that hold up are ADDED to that bracket; nothing existing is removed;
@@ -83,9 +95,11 @@ the request done with `bracketId` = the existing id.
   carol): an entry's name is a promise about what people will hear and see. The scoring rule
   decides what gets in and where it is seeded; it never decides which version stands for the
   entry. The workflow settles this itself: the VERSION RULE is in every stage's prompt, for a new
-  bracket an independent judge (the Versions phase) has the last word, and the script flags clip
-  titles that smell of an alternate cut (extended, live, medley, remix, sing-along...). Additions
-  to an existing bracket are held to the same rule by the agent that judges the suggestions. The
+  bracket an independent judge (the Versions phase) has the last word and has it before any clip
+  is looked for, each chunk is handed that version to find, and the script flags clip titles that
+  smell of an alternate cut (extended, live, medley, remix, sing-along...) for the chunk's checker
+  to decide. Additions to an existing bracket are held to the same rule by the agent that judges
+  the suggestions, and go through the same chunk work. The
   only override is the requester: a version or clip they named is kept as asked (the planner lists
   those asks in `versionAsks`, and only entries that match one are locked). Nothing here waits for a person:
   the version calls go in the report as a record, not as a question.
@@ -95,9 +109,19 @@ the request done with `bracketId` = the existing id.
 
 ## Gotchas (learned 2026-10-24)
 - The workflow's result lands in the task output file wrapped as `{ summary, logs, result }`: parse `.result`.
-- If the requester misspelled a name, the cases stage may return the case under the misspelling and the
-  final `entries` then show an empty `stats`/`case` for that entry: pull it from the `cases-for-additions`
-  (or `check-cases`) result in `journal.jsonl` and fix the spelling yourself.
+- If the run FAILS with "... did not return, twice" or "Chunk N of M did not come back built and checked",
+  an agent died or a usage limit was hit, and the script stopped rather than pass unchecked work on. Nothing
+  is lost: call Workflow again with the same `scriptPath` and `args` plus `resumeFromRunId: "<that run's id>"`
+  and the finished agents replay from the cache. Reject the request only if the resume fails too.
+- Every agent of a run is shown the session's latest user message and whatever this PC's SubagentStart
+  hooks inject (the Ponytail "lazy developer" coding mode is one). Both have made builders skip lookups,
+  which is why every prompt says that accuracy outranks speed and that a lazy coding mode does not apply
+  to research. If a field still comes back thin (a handful of fetches, NOT FETCHED in its evidence), suspect
+  that first; the field checker is the stage that catches it.
+- `notes` names anything that came back incomplete: `No clip: ...` (import it as it is, with no clip),
+  `No stats line or case: ...` (write them from the entry's Wikipedia article, from facts you looked up),
+  `Clip titles still flagged with no explanation: ...` (read the clip's title and decide whether it is the
+  plain standard release; replace it if not). Never fill any of these in from memory.
 - `--repair` keeps an entry's saved `img`. To replace a wrong cover, set that entry's `img` to null in
   `data/brackets/<id>.json` (the server reads the file per request), give the entry a `coverUrl` in the work
   file (any https image, e.g. a Commons thumb or an i.ytimg.com video still), and repair again.

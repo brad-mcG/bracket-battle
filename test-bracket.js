@@ -117,4 +117,70 @@ assert.ok(animalName(pickAnimal(["🦊"], new Set(ICONS))), "a full house double
   const clash = applyVerdicts([E("A - X"), E("A")], [V("A - X", "rename", { name: "A", yt: "old" }), V("A", "keep", { yt: "old" })], ["A - X", "A"]);
   assert.deepEqual([clash.field.map((e) => e.name), clash.calls.map((c) => c.verdict)], [["A"], ["merged"]], "a rename onto a name that stays taken is merged, and says so");
 }
+// the research workflow's control flow, run whole with stub agents in place of the real ones
+{
+  const src = fs.readFileSync(new URL("./deploy/research-workflow.js", import.meta.url), "utf8");
+  const settle = (f) => Promise.resolve().then(f).catch(() => null); // the runtime turns a stage that throws into null
+  const dryRun = async (args, answer) => {
+    const calls = [];
+    const agent = async (prompt, opts) => { const c = { prompt, ...opts }; calls.push(c); return answer(c); };
+    const pipeline = (items, ...stages) => Promise.all(items.map((item, i) => settle(async () => { let v = item; for (const s of stages) v = await s(v, item, i); return v; })));
+    const body = new (async () => {}).constructor("args", "agent", "parallel", "pipeline", "phase", "log", src.replace("export const meta", "const meta"));
+    return { result: await body(args, agent, (thunks) => Promise.all(thunks.map(settle)), pipeline, () => {}, () => {}), calls };
+  };
+  const given = (c, marker) => JSON.parse(c.prompt.slice(c.prompt.lastIndexOf(marker) + marker.length).split("\n")[0]); // the JSON a prompt hands its agent
+  const F = (name, o) => ({ name, wikiTitle: name, hasImage: true, version: "Choir, 1960", versionKind: "standard", score: 1, evidence: "e", ...o });
+  const plan = { title: "Best Christmas Carol", sizeNote: "", duplicateOf: "", mustHaves: [], ok: true, reason: "", criteria: "c", targetSize: 30, media: "songs", versions: true, versionPolicy: "",
+    versionAsks: [{ entry: "Silent Night", version: "The Temptations version please" }], notes: "" };
+  const request = { title: "Best Christmas carols", size: "medium", media: "songs", existing: [], entries: [{ name: "Silent Night", must: true, comment: "The Temptations version please" }, { name: "Carol 8", yt: "REQUESTCLIP" }] };
+  const field = [F("Silent Night", { version: "The Temptations, 1980", versionKind: "requested" }), F("Carol 2 - Singer"), F("Carol 3"), F("Outsider"), ...Array.from({ length: 26 }, (_, i) => F(`Carol ${i + 5}`))];
+  const stub = (twist = {}) => (c) => {
+    const kind = c.label.split(":")[0];
+    if (kind in twist) return twist[kind](c);
+    if (kind === "plan") return plan;
+    if (kind === "field") return { entries: field, cut: ["Next Up"], notes: "" };
+    if (kind === "field-check") return given(c, "DRAFT:\n");
+    if (kind === "judge-suggestions") return { entries: given(c, "SUGGESTIONS: ").map((s) => F(s.name)), cut: [], notes: "" };
+    if (kind === "versions") return { notes: "", verdicts: JSON.parse(c.prompt.match(/ENTRIES TO JUDGE \(\d+\):\n(.*)$/s)[1]).map((r) => ({ was: r.name, why: "w", hasImage: true, ...r,
+      ...(r.name === "Silent Night" ? { verdict: "keep", version: "Bing Crosby, 1935" } : r.name === "Carol 12" ? { verdict: "keep", version: "King's College Choir, 1958" } : r.name === "Carol 2 - Singer" ? { verdict: "rename", name: "Carol 2" }
+        : r.name === "Carol 3" ? { verdict: "change", version: "King's College Choir, 1958" } : r.name === "Outsider" ? { verdict: "drop", name: "Next Up" } : { verdict: "keep" }) })) };
+    if (kind === "entries") return { notes: "", entries: given(c, "\nENTRIES: ").filter((e) => e.name !== "Carol 20").map((e) => ({ name: e.name === "Carol 9" ? "Carrol 9" : e.name, yt: e.name === "Carol 8" ? "REQUESTCLIP" : `yt ${e.name}`,
+      ytTitle: /^Carol [678]$/.test(e.name) ? `${e.name} (Live)` : e.name, ytChannel: "ch", seconds: 0, version: e.version, clipNote: "", stats: `stats ${e.name}`, case: "case" })) };
+    if (kind === "verify") return { notes: "", entries: given(c, "DRAFT:\n").map(({ flag, missing, ...r }) => missing ? { ...r, yt: "late", ytTitle: "", ytChannel: "", seconds: 0, version: "", clipNote: "", stats: "late", case: "case" }
+      : r.name === "Carol 6" ? { ...r, clipNote: `"${flag}" is how the hit was recorded` } : r.name === "Carol 10" ? { ...r, version: "Other Choir, 1970", clipNote: "the named one has no clip" } : r.name === "Silent Night" ? { ...r, version: "Bing Crosby" } : r) };
+  };
+
+  const { result, calls } = await dryRun(request, stub());
+  const order = calls.map((c) => c.label), E = Object.fromEntries(result.entries.map((e) => [e.name, e]));
+  assert.deepEqual(order.slice(0, 5), ["plan", "field", "field-check", "versions:1/2", "versions:2/2"], "the version of every entry is settled before any clip is looked for");
+  assert.deepEqual(order.slice(5).sort(), ["entries:1/3", "entries:2/3", "entries:3/3", "verify:1/3", "verify:2/3", "verify:3/3"], "30 entries are three chunks, each built and then checked");
+  for (const c of calls) {
+    assert.match(c.prompt, /accuracy outranks speed/i, `${c.label} is told that accuracy outranks speed`);
+    assert.equal(c.model, c.label === "field" || c.label.startsWith("entries:") ? "sonnet" : "opus", `${c.label}: sonnet builds, opus plans and checks, nothing is left to the session's model`);
+    assert.equal(/CLIP RULES:/.test(c.prompt), /^(entries|verify):/.test(c.label), `${c.label}: only the per-entry stages handle clips`);
+  }
+  assert.deepEqual(Object.keys(result), ["ok", "title", "criteria", "media", "entries", "cut", "mustHaves", "versionCalls", "notes"]);
+  assert.deepEqual(result.entries.map((e) => e.name), ["Silent Night", "Carol 2", "Carol 3", ...Array.from({ length: 26 }, (_, i) => `Carol ${i + 5}`), "Next Up"], "seed order kept; a replacement goes last");
+  assert.ok(result.entries.every((e) => e.wikiTitle && e.yt && e.stats && e.case && e.evidence && e.version && e.versionKind), "every entry comes back whole");
+  assert.deepEqual([E["Silent Night"].version, E["Silent Night"].versionKind], ["The Temptations, 1980", "requested"], "neither the judge nor a checker moves the version the requester asked for");
+  assert.equal(E["Carol 12"].version, "King's College Choir, 1958", "a keep may name the rendition exactly: taken, and noted rather than counted as a call");
+  assert.ok(result.notes.includes("RENDITIONS THE JUDGE NAMED: Carol 12: King's College Choir, 1958"));
+  assert.match(calls.find((c) => c.label === "entries:1/3").prompt, /"name":"Carol 3","version":"King's College Choir, 1958"/, "the chunk is handed the judge's version to find");
+  assert.deepEqual([E["Carol 9"].stats, E["Carol 20"].stats], ["stats Carol 9", "late"], "a row under a misspelt name is matched by position; a row the builder lost is the checker's to write");
+  assert.equal(E["Carol 10"].version, "Other Choir, 1970", "a checker may re-pick the rendition of a many-version standard");
+  assert.deepEqual(result.versionCalls.map((c) => `${c.was}: ${c.verdict}`), ["Carol 2 - Singer: rename", "Carol 3: change", "Outsider: drop", "Carol 10: rendition"]);
+  assert.match(calls.find((c) => c.label.startsWith("verify:") && c.prompt.includes('"Carol 6"')).prompt, /"flag":"live"/, "a flagged clip title is put to the checker");
+  assert.match(result.notes, /flagged with no explanation: Carol 7 \("Carol 7 \(Live\)"\)\n/, "only the unexplained flag is reported: Carol 6 has its reason, Carol 8 is the requester's own clip");
+
+  // a request about a bracket the site already has: the suggestions that hold up go through the same per-entry work
+  const amended = await dryRun({ ...request, existing: [{ id: "abc", title: "Carols", count: 1, entries: ["Silent Night"] }], entries: [{ name: "silent night" }, { name: "Deck the Halls" }] }, stub({ plan: () => ({ ...plan, duplicateOf: "abc" }) }));
+  assert.deepEqual(amended.calls.map((c) => c.label), ["plan", "judge-suggestions", "entries:1/1", "verify:1/1"]);
+  assert.deepEqual([amended.result.amend, amended.result.additions.map((e) => [e.name, e.yt, e.stats])], ["abc", [["Deck the Halls", "yt Deck the Halls", "stats Deck the Halls"]]]);
+
+  // an agent that does not come back is asked once more; after that the run stops rather than pass unchecked work on
+  let asked = 0;
+  await assert.rejects(dryRun(request, stub({ verify: (c) => (c.label === "verify:2/3" ? (asked++, null) : stub()(c)) })), /Chunk 2 of 3 did not come back built and checked/);
+  assert.equal(asked, 2);
+  await assert.rejects(dryRun(request, stub({ "field-check": () => null })), /The field checker did not return, twice/);
+}
 console.log("bracket ok");
