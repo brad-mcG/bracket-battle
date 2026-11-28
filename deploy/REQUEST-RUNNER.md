@@ -29,8 +29,9 @@ node -e "const fs=require('fs');console.log(JSON.stringify(fs.readdirSync('data/
 (run from `A:\bracket-battle`; run `deploy/sync-data.sh` first only if the local mirror is stale).
 
 It returns one of:
-- `{ ok: true, title, criteria, media, entries: [{ name, wikiTitle, yt, stats, case, evidence }], cut, notes }`
-  for a NEW bracket;
+- `{ ok: true, title, criteria, media, entries: [{ name, wikiTitle, yt, stats, case, evidence, version }], cut, versionCalls, notes }`
+  for a NEW bracket (`versionCalls` = what the version judge renamed, changed, dropped or left to
+  the requester, with the reason for each);
 - `{ ok: true, amend: "<bracketId>", title, additions: [...same entry shape...], cut, notes }` when the
   request duplicates an existing bracket (the form's `relatedTo`, or the planner's judgement):
   the suggested entries that hold up are ADDED to that bracket; nothing existing is removed;
@@ -66,7 +67,8 @@ the request done with `bracketId` = the existing id.
 2. Mark the request done:
    `-d '{"status":"done","bracketId":"<bracketId>"}'` to the same `/status` endpoint.
 3. Write a short report to `A:\.claude\bracket-battle\requests\<id>.md`: title, requester, size,
-   clip type, the criteria, the checker notes, who just missed the cut, and the bracket id.
+   clip type, the criteria, the checker notes, the version calls, who just missed the cut, and
+   the bracket id.
 4. If anything fails for good, mark the request `rejected` with a one-line reason so it leaves the
    queue, and say why in the report.
 
@@ -77,6 +79,16 @@ the request done with `bracketId` = the existing id.
   (`mustHaves`); put any refusals and reasons in the report. Other
   suggestions steer the category. Requester comments are input for the entry's case, only after
   fact-checking.
+- Versions (added 2026-11-28, after a room of players got a soul remake where they expected the
+  carol): an entry's name is a promise about what people will hear and see. The scoring rule
+  decides what gets in and where it is seeded; it never decides which version stands for the
+  entry. The workflow settles this itself: the VERSION RULE is in every stage's prompt, for a new
+  bracket an independent judge (the Versions phase) has the last word, and the script flags clip
+  titles that smell of an alternate cut (extended, live, medley, remix, sing-along...). Additions
+  to an existing bracket are held to the same rule by the agent that judges the suggestions. The
+  only override is the requester: a version or clip they named is kept as asked (the planner lists
+  those asks in `versionAsks`, and only entries that match one are locked). Nothing here waits for a person:
+  the version calls go in the report as a record, not as a question.
 - Sizes: the natural size of the category, never padded; big when the category is deep.
 - Highlight reels: 3 to 5 minutes, hard cap 8; college athletes get college footage only.
 - Brackets are public: no personal or private topics.
