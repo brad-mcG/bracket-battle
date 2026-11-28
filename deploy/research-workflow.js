@@ -18,7 +18,8 @@ export const meta = {
 // stats line and case; every chunk has its own checker) -> assemble. Which version of an entry is shown is settled
 // before any clip is looked for, and the slow per-entry work runs side by side, so that stage takes a field of 100
 // about as long as a field of 12. A stage that does not come back (twice) stops the run instead of passing unchecked
-// work on: run it again with resumeFromRunId.
+// work on: run it again with resumeFromRunId. The one exception is the version judge, whose entries go on unjudged
+// and are listed as such, because the judge is a record and never a gate.
 const R = args
 const TODAY = R.today || 'today'
 const EXISTING = R.existing || []
@@ -294,12 +295,14 @@ const locked = (e) => e.versionKind === 'requested' && askedFor(e.name)
 let field = checked.entries, versionCalls = [], versionNotes = ''
 if (plan.versions) {
   const chunks = vChunks(field)
-  const judged = await parallel(chunks.map((rows, i) => () => {
+  // The judge is a record, never a gate: one retry for a judge that does not answer, and after that its entries go on
+  // as the field check left them, listed as "unjudged". Every other stage stops the run when it is lost (see need).
+  const judged = (await parallel(chunks.map((rows, i) => async () => {
     const others = field.map((e) => e.name).filter((n) => !rows.some((r) => r.name === n))
     const share = (checked.cut || []).filter((_, k) => k % chunks.length === i) // each judge gets its own slice of the just-missed list, so two of them cannot hand out the same replacement
-    return need(() => agent(versionPrompt(plan, rows.map(vRow), others, share), { label: `versions:${i + 1}/${chunks.length}`, phase: 'Versions', schema: VERDICTS, model: 'opus' }), `Version judge ${i + 1}/${chunks.length}`)
-  }))
-  if (judged.some((j) => !j)) throw new Error(`A version judge did not return, twice. ${RESUME}`)
+    const ask = () => agent(versionPrompt(plan, rows.map(vRow), others, share), { label: `versions:${i + 1}/${chunks.length}`, phase: 'Versions', schema: VERDICTS, model: 'opus' })
+    return (await ask()) || (await ask())
+  }))).filter(Boolean)
   const verdicts = judged.flatMap((j) => j.verdicts)
   // a "keep" may still name the rendition exactly (the chunk needs a performer to search for): that is taken here and
   // listed in the notes, not counted as a version call
@@ -310,7 +313,7 @@ if (plan.versions) {
   versionCalls = applied.calls
   versionNotes = [`VERSIONS: ${versionCalls.length ? versionCalls.map((c) => `${c.was} -> ${c.verdict}${c.name && c.name !== c.was ? ` "${c.name}"` : ''}: ${c.why}`).join(' | ') : 'every entry kept as built'}`,
     named.length ? `RENDITIONS THE JUDGE NAMED: ${named.join(' | ')}` : '', ...judged.map((j) => j.notes)].filter(Boolean).join('\n')
-  log(`versions: ${checked.entries.length} judged, ${versionCalls.length} call(s), ${named.length} rendition(s) named`)
+  log(`versions: ${judged.length} of ${chunks.length} judge(s) answered, ${versionCalls.length} call(s), ${named.length} rendition(s) named`)
 } else log("versions: none in this category; each chunk's checker still screens the clip titles")
 
 phase('Entries')

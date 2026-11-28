@@ -42,6 +42,8 @@ It returns one of:
 - `{ ok: true, title, criteria, media, entries: [{ name, wikiTitle, yt, stats, case, evidence, version, versionKind }], cut, mustHaves, versionCalls, notes }`
   for a NEW bracket (`versionCalls` = what the version judge renamed, changed, dropped or left to
   the requester, and any rendition a chunk's checker had to re-pick, with the reason for each;
+  `unjudged` marks an entry whose judge never answered, even on the one retry: it went on as the
+  field check left it, because the judge is a record and never a gate;
   the rendition the judge merely named for a carol or other many-version entry is that entry's
   `version`, listed once in `notes`, and is not a call);
 - `{ ok: true, amend: "<bracketId>", title, additions: [...same entry shape...], cut, notes }` when the

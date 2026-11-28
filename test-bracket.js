@@ -182,5 +182,8 @@ assert.ok(animalName(pickAnimal(["🦊"], new Set(ICONS))), "a full house double
   await assert.rejects(dryRun(request, stub({ verify: (c) => (c.label === "verify:2/3" ? (asked++, null) : stub()(c)) })), /Chunk 2 of 3 did not come back built and checked/);
   assert.equal(asked, 2);
   await assert.rejects(dryRun(request, stub({ "field-check": () => null })), /The field checker did not return, twice/);
+  // the judge alone is a record and never a gate: one that never answers leaves its entries unjudged, and the build goes on
+  const unjudged = await dryRun(request, stub({ versions: (c) => (c.label === "versions:2/2" ? null : stub()(c)) }));
+  assert.deepEqual([unjudged.result.entries.length, unjudged.result.versionCalls.filter((c) => c.verdict === "unjudged").length, unjudged.calls.filter((c) => c.label === "versions:2/2").length], [30, 15, 2]);
 }
 console.log("bracket ok");
