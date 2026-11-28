@@ -1,10 +1,10 @@
 // Live game: join the (bracket, host) room and render whatever state the server sends.
 // All rules live on the server; the host's buttons just send messages.
 import { Client } from "@colyseus/sdk";
-import { $, h, fill, go, openYouTube, api, store } from "./ui.js";
+import { $, h, fill, go, openYouTube, api, store, whoBox } from "./ui.js";
 import { roundName } from "./bracket.js";
 
-let room = null, S = null;
+let room = null, S = null, self = null; // self = { userId, name, icon }: what this browser joins rooms as
 const send = (type, msg) => room.send(type, msg);
 
 // article title -> URL; keeps "#Section" anchors and "/" (list articles use them), encodes the rest
@@ -109,6 +109,7 @@ const share = (side) => { const t = S.tally, n = t.a + t.b; return n ? t[side] /
 function entryCard(side, idx) {
   const e = S.entries[idx];
   const mine = S.myVote === side, s = share(side);
+  const voters = (S.people || []).filter((p) => p.side === side);
   const t = S.revealed ? S.tally : null;
   // voting over and this side took it (a tie: once the coin has landed, the coin's winner)
   const won = S.coin ? coinDone() && S.coin.winner === side : !!t && t.a !== t.b && (t.a > t.b ? "a" : "b") === side;
@@ -129,7 +130,58 @@ function entryCard(side, idx) {
         e.yt && S.isHost && h("button", { title: "Plays for everyone in the room", onclick: () => send("play", { yt: e.yt }) }, "▶ Play"),
         e.yt && h("button", { onclick: () => openYouTube(e.yt) }, "YouTube ↗"),
         e.wiki && h("button", { className: "wiki", onclick: () => window.open(wikiUrl(e.wiki), "_blank") }, "Wikipedia ↗")),
-      !S.revealed && h("button", { className: mine ? "primary" : "", onclick: () => !mine && send("vote", { side }) }, mine ? "Your pick ✓" : "Vote")));
+      !S.revealed && h("button", { className: mine ? "primary" : "", onclick: () => !mine && send("vote", { side }) }, mine ? "Your pick ✓" : "Vote")),
+    // who is on this side: each voter's animal rides the card's bottom edge (the key under the score says who is who)
+    voters.length > 0 && h("div", { className: "voters" }, voters.map((p) =>
+      h("span", { className: "ani" + (p.me ? " me" : "") + popOnce(side + p.icon + p.name), title: p.name, role: "img", ariaLabel: `${p.name} picked this` }, p.icon))));
+}
+
+// an animal pops onto a card once; every later state update rebuilds the cards and places it without the pop
+let popMatch = null;
+const popped = new Set();
+function popOnce(key) {
+  if (popMatch !== matchKey()) { popMatch = matchKey(); popped.clear(); }
+  if (popped.has(key)) return "";
+  popped.add(key);
+  return " pop";
+}
+
+// The box where a player sets their name and animal. Animals other people in the room hold show as taken.
+let whoUpdate = null, asked = false; // whoUpdate: set while the box is open; called when the room changes
+const heldByOthers = () => new Map(S.people.filter((p) => !p.me).map((p) => [p.icon, p.name]));
+function askWho() {
+  const mine = S.people && S.people.find((p) => p.me);
+  if (!mine || whoUpdate) return;
+  whoUpdate = whoBox({
+    name: store.get("name") || "", icon: mine.icon, taken: heldByOthers(),
+    onClose: () => { whoUpdate = null; },
+    onDone: (who) => {
+      store.set("name", who.name); store.set("icon", who.icon);
+      Object.assign(self, who); // a reconnect joins as the same person
+      send("me", who);
+    },
+  });
+}
+// After every state: the room has the last word on who holds which animal, so this browser remembers the
+// one it was given (two people can ask for the same animal at once), an open box greys out animals as
+// others take them, and a browser that has never picked gets the box once per visit.
+function syncWho() {
+  const mine = S.people && S.people.find((p) => p.me);
+  if (!mine) return;
+  if (store.get("icon") && store.get("icon") !== mine.icon) { store.set("icon", mine.icon); self.icon = mine.icon; }
+  if (whoUpdate) whoUpdate(heldByOthers(), mine.icon);
+  if (!asked && !store.get("icon")) { asked = true; askWho(); }
+}
+
+// The key: who is which animal, in one quiet line under the score and the controls. Dim until that person
+// has voted (when the room says who has); your own entry opens the box.
+function key() {
+  if (!S.people) return null;
+  const item = (p) => [h("span", { className: "ani" }, p.icon), h("span", { className: "nm" }, p.name)];
+  const lit = (p) => (p.voted === false ? "" : " in");
+  return h("div", { className: "key" }, S.people.map((p) => p.me
+    ? h("button", { className: "who me" + lit(p), title: "Change your name or animal", onclick: askWho }, item(p))
+    : h("span", { className: "who" + lit(p), title: p.gone ? `${p.name} (left)` : p.name }, item(p))));
 }
 
 // the tie coin: the caller gets the two buttons, everyone else waits; then the flip plays once and the result holds
@@ -204,6 +256,7 @@ function viewVoting() {
         `Advance ${S.entries[mt[leader]].name}`),
       t && tie && S.coin && coinDone() && h("button", { className: "primary", onclick: () => send("advance", { side: S.coin.winner }) },
         `Advance ${S.entries[mt[S.coin.winner]].name}`)),
+    key(), // last, under the host's controls: it is something to glance at, and must not push End voting down the page
   ];
 }
 
@@ -298,6 +351,7 @@ function render() {
 }
 
 export async function play(me, { bracketId, hostId, roomId, code }) {
+  self = me;
   const proto = location.protocol === "https:" ? "wss" : "ws";
   // keep the page's folder (e.g. /brackets) so this works behind a path-prefix proxy
   const base = location.pathname.replace(/\/[^/]*$/, "");
@@ -309,7 +363,7 @@ export async function play(me, { bracketId, hostId, roomId, code }) {
     const id = roomId && attempt ? (await api(`api/join/${code}`)).roomId : roomId;
     room = id ? await client.joinById(id, me) : await client.joinOrCreate("game", { ...me, bracketId, hostId });
     attempt = 0;
-    room.onMessage("state", (s) => { S = { ...S, ...s }; render(); }); // entries arrive once, the rest every update
+    room.onMessage("state", (s) => { S = { ...S, ...s }; render(); syncWho(); }); // entries arrive once, the rest every update
     // the socket dropped (a deploy, a locked phone, a wobble): come back on our own, the game is saved
     room.onLeave(() => retry());
   };

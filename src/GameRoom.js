@@ -1,10 +1,18 @@
 // One live room per (bracket, host). The run is saved to data/games/ after every action,
 // so the host can stop halfway and pick it back up just by hosting that bracket again.
-// State goes to each client as a personal view so votes stay hidden until the reveal.
+// State goes to each client as a personal view: ids never leave the server, and everyone sees who is
+// in the room and (see T.liveSides) who voted for what.
 import { createRequire } from "node:module";
 import { buildBracket, nextMatch, setWinner, youtubeId } from "./bracket.js";
+import { animalName, cleanName, pickAnimal, roster } from "./who.js";
 import crypto from "node:crypto";
 import { getBracket, getGame, saveGame, validId, gameCount, newId, savePictureRef, removePicture, MAX_GAMES } from "./store.js";
+
+// The room's rules that are tuned by play: change a value here and nothing else.
+const T = {
+  liveSides: true, // true: everyone sees who is on which side as the votes land; false: who voted, and for what, shows only once voting ends (the running totals stay live)
+  rosterMax: 40,   // past this many people (present, or gone after voting in this match) a room goes back to totals only: nobody reads a list that long, and it is sent to everyone on every vote
+};
 
 // a join code: four letters with no look-alikes (no I or O), easy to read out on a stream or type on a phone
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -77,7 +85,7 @@ export class GameRoom extends Room {
 
     this.maxClients = 500;
     this.maxMessagesPerSecond = 20; // past this colyseus closes the sender's connection; every message costs a save + broadcast
-    this.players = new Map(); // sessionId -> { id, name }
+    this.players = new Map(); // sessionId -> { id, name, icon }
     this.driver = null; // the host session whose player drives playback (the newest host tab)
     this.setMetadata({ bracketId, hostId, joinKey: this.g.joinKey, title: this.g.title, hostName: this.g.hostName });
 
@@ -92,7 +100,15 @@ export class GameRoom extends Room {
       const me = this.players.get(client.sessionId);
       if (this.g.phase !== "voting" || this.g.revealed || !me || (side !== "a" && side !== "b")) return;
       if (this.g.votes[me.id]?.side === side) return; // unchanged: nothing to save or send
-      this.g.votes[me.id] = { side, name: me.name };
+      this.g.votes[me.id] = { side, name: me.name, icon: me.icon };
+      this.sync();
+    });
+
+    // a player sets their name and animal: the box on a first join, and whenever they change their mind
+    this.onMessage("me", (client, msg) => {
+      const me = this.players.get(client.sessionId);
+      if (!me || !msg || typeof msg !== "object") return;
+      this.setWho(me.id, msg.name, msg.icon);
       this.sync();
     });
 
@@ -194,17 +210,35 @@ export class GameRoom extends Room {
     if (openRuns.get(this.key) === this) openRuns.delete(this.key);
   }
 
-  onJoin(client, { userId, name } = {}) {
-    const id = String(userId || client.sessionId).slice(0, 64);
-    const me = { id, name: String(name || "guest").slice(0, 40) };
-    this.players.set(client.sessionId, me);
-    if (id === this.g.hostId) {
-      this.driver = client.sessionId;
-      if (me.name !== this.g.hostName) {
-        this.g.hostName = me.name;
-        this.setMetadata({ hostName: me.name });
-      }
+  // The animals other people hold: everyone present, and voters of this match who have left (their
+  // animal is still on a card).
+  takenBy(id) {
+    const taken = new Set();
+    for (const p of this.players.values()) if (p.id !== id && p.icon) taken.add(p.icon);
+    for (const [vid, v] of Object.entries(this.g.votes)) if (vid !== id && v.icon) taken.add(v.icon);
+    return taken;
+  }
+
+  // One identity per person: every tab of theirs, and their vote in the current match, carry the same
+  // name and animal. The animal is theirs alone while there are animals left; no name = the animal's.
+  setWho(id, name, wanted) {
+    const mine = [...this.players.values()].find((p) => p.id === id)?.icon; // asking for a taken animal, or for none, keeps the one they have
+    const icon = pickAnimal([wanted, mine], this.takenBy(id));
+    const who = { name: cleanName(name) || animalName(icon), icon };
+    for (const p of this.players.values()) if (p.id === id) Object.assign(p, who);
+    if (this.g.votes[id]) Object.assign(this.g.votes[id], who);
+    if (id === this.g.hostId && who.name !== this.g.hostName) {
+      this.g.hostName = who.name;
+      this.setMetadata({ hostName: who.name });
     }
+  }
+
+  onJoin(client, { userId, name, icon } = {}) {
+    const id = String(userId || client.sessionId).slice(0, 64);
+    const twin = [...this.players.values()].find((p) => p.id === id); // another tab of someone already here
+    this.players.set(client.sessionId, { id, name: twin?.name || "", icon: twin?.icon || "" });
+    if (!twin) this.setWho(id, name, icon);
+    if (id === this.g.hostId) this.driver = client.sessionId;
     this.sync();
   }
 
@@ -226,6 +260,8 @@ export class GameRoom extends Room {
     const people = [...new Map([...this.players.values()].map((p) => [p.id, p])).values()];
     // ids stay on the server: the host's id is what grants host control
     const { votes, revealed, nowPlaying, hostId, entries, timerEnds, timerSecs, coin, ...rest } = this.g;
+    const showSides = T.liveSides || revealed;
+    const crowd = new Set([...people.map((p) => p.id), ...Object.keys(votes)]).size; // everyone the roster would list
     for (const client of this.clients) {
       const me = this.players.get(client.sessionId);
       const u = (client.userData ||= {});
@@ -239,9 +275,11 @@ export class GameRoom extends Room {
         drives: client.sessionId === this.driver, // this tab's player sets playback for the room
         joinKey: this.g.joinKey,
         hostHere: people.some((p) => p.id === hostId),
-        here: people.length, // heads in the room; names never leave the server
+        here: people.length, // heads in the room
+        // who is who, who has voted, and (when showSides) for which side: the key under the score and the animals on the cards
+        people: crowd <= T.rosterMax ? roster(people, votes, me?.id, showSides) : null,
         myVote: me && votes[me.id]?.side,
-        tally: tally(this.g), // live: the cards fight in real time; totals are all anyone sees
+        tally: tally(this.g), // live: the cards fight in real time
         timer: timerEnds ? { left: Math.max(0, timerEnds - Date.now()), secs: timerSecs } : null, // the host's countdown
         // the tie coin: who holds the call stays on the server; each client only learns whether it is them
         coin: coin && { pending: !coin.call, mine: me?.id === coin.caller, side: coin.side, call: coin.call, result: coin.result, winner: coin.winner },

@@ -1,4 +1,6 @@
 // Shared bits for every page: DOM builder, localStorage, and who you are.
+import { ANIMALS } from "./who.js";
+
 export const $ = (id) => document.getElementById(id);
 
 // strings go through textContent / properties, so entry names can't inject HTML
@@ -29,9 +31,10 @@ export const openYouTube = (yt) => window.open(`https://www.youtube.com/watch?v=
 // crypto.randomUUID only exists on https/localhost; getRandomValues works on plain http too
 const randomId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-// No accounts and no names: a random id kept in this browser is what makes you "the host" of
-// your saved runs and what makes a vote yours. A one-time "?claim=<id>" link adopts an existing
-// id, so a bracket made for someone (or their id from another device) becomes theirs.
+// No accounts: a random id kept in this browser is what makes you "the host" of your saved runs
+// and what makes a vote yours; the name and animal you pick (whoBox) are how a room sees you.
+// A one-time "?claim=<id>" link adopts an existing id, so a bracket made for someone (or their
+// id from another device) becomes theirs.
 export async function identify() {
   const q = new URLSearchParams(location.search);
   const claim = q.get("claim");
@@ -48,7 +51,37 @@ export async function identify() {
   }
   let userId = store.get("userId");
   if (!userId) store.set("userId", (userId = randomId()));
-  return { userId, name: store.get("name") || "" };
+  return { userId, name: store.get("name") || "", icon: store.get("icon") || "" };
+}
+
+// The "who are you" box: a name and one of twenty animals. icon = the animal the room has given this
+// player; taken = animal -> the name of whoever else in the room holds it. Closing it without Done
+// changes nothing. Returns a function to call with a fresh (taken, icon) when the room changes, so
+// an animal someone else takes while the box is open greys out at once.
+export function whoBox({ name, icon, taken, onDone, onClose }) {
+  let pick = icon;
+  const close = () => { modal.remove(); onClose(); };
+  const done = () => { onDone({ name: input.value.trim(), icon: pick }); close(); };
+  const input = h("input", { maxLength: 20, placeholder: "Your name", value: name, autocomplete: "off", spellcheck: false, ariaLabel: "Your name" });
+  const btns = ANIMALS.map(([a, label]) => h("button", { type: "button", className: "animal ani", ariaLabel: label, onclick: () => { pick = a; paint(); } }, a));
+  const paint = () => {
+    if (taken.has(pick)) pick = icon; // someone else got there first: back to the one the room gave
+    btns.forEach((b, i) => {
+      const [a, label] = ANIMALS[i], by = taken.get(a);
+      b.disabled = by != null;
+      b.title = by != null ? `${label}: ${by} has it` : label;
+      b.classList.toggle("on", a === pick);
+      b.ariaPressed = String(a === pick);
+    });
+  };
+  const modal = h("div", { className: "modal", onclick: (e) => { if (e.target === modal) close(); } },
+    h("div", { className: "namebox who" }, h("h2", {}, "Who are you?"), input, h("div", { className: "animals" }, btns),
+      h("button", { className: "primary big", onclick: done }, "Done")));
+  modal.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === input) done(); if (e.key === "Escape") close(); });
+  paint();
+  document.body.append(modal);
+  input.focus();
+  return (takenNow, iconNow) => { taken = takenNow; icon = iconNow; paint(); };
 }
 
 // the join box: four letters in, into the room. Opens over whatever page is showing

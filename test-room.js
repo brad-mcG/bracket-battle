@@ -59,8 +59,9 @@ const saved = await (await fetch(`http://${base}/api/brackets/${pics.id}`)).json
 assert.deepEqual(saved.entries.map((e) => e.img),
   ["covers/doom.jpg", "covers/quake.png", "https://upload.wikimedia.org/x.png", null, null, null], "picture urls filtered");
 
-const join = async (userId, bracketId, hostId = host) => {
-  const room = await new Client(`ws://${base}`).joinOrCreate("game", { userId, name: userId, bracketId, hostId });
+const NAMES = { [host]: "Hana", [bob]: "Bob", [cat]: "Cat" };
+const join = async (userId, bracketId, hostId = host, icon) => {
+  const room = await new Client(`ws://${base}`).joinOrCreate("game", { userId, name: NAMES[userId] || "Guest", icon, bracketId, hostId });
   room.onMessage("state", (s) => (room.S = s));
   return room;
 };
@@ -79,24 +80,39 @@ async function playMatches(rooms, n) {
     H.send("vote", { side: "a" }); B.send("vote", { side: "a" }); C.send("vote", { side: "b" });
     await until(() => C.S.tally.a + C.S.tally.b === 3, "3 votes");
     assert.deepEqual(B.S.tally, { a: 2, b: 1 }, "tally is live while voting");
-    assert.equal(B.S.votes, undefined, "who voted which way is never sent");
+    assert.deepEqual(B.S.people.map((p) => [p.name, p.side]), [["Bob", "a"], ["Cat", "b"], ["Hana", "a"]], "everyone sees who is on which side as the votes land");
+    assert.equal(B.S.votes, undefined, "the vote map itself, with its ids, is never sent");
     B.send("reveal"); B.send("advance", { side: "a" }); // non-host: both ignored
     await sleep(300); // proving a negative needs a wait
     assert.equal(H.S.revealed, false, "non-host can't end voting");
     H.send("reveal");
     await until(() => C.S.revealed, "end voting");
     assert.deepEqual(C.S.tally, { a: 2, b: 1 });
-    assert.equal(C.S.votes, undefined, "no voter names even after voting ends"); assert.equal(C.S.tally.a + C.S.tally.b, 3, "totals stay");
+    assert.equal(C.S.votes, undefined, "nor after voting ends"); assert.equal(C.S.tally.a + C.S.tally.b, 3, "totals stay");
+    assert.deepEqual(C.S.people.map((p) => p.side), ["a", "b", "a"], "and so do the sides, for the argument afterwards");
     H.send("advance", { side: "a" });
     await until(() => rooms.every((r) => playedCount(r.S) === played + 1), "everyone sees the advance");
   }
 }
 
 // play 10 of 36 matches, everyone leaves, host comes back: same run continues
-let rooms = [await join(host, odd.id), await join(bob, odd.id), await join(cat, odd.id)];
-await until(() => rooms.every((r) => r.S) && rooms[0].S.here === 3, "everyone joined");
+let rooms = [await join(host, odd.id, host, "🦊"), await join(bob, odd.id, host, "🦊"), await join(cat, odd.id, host, "<b>x</b>")];
+await until(() => rooms.every((r) => r.S && r.S.here === 3), "everyone joined");
 assert.equal(rooms[1].S.hostId, undefined, "host id not broadcast");
-assert.ok(!("players" in rooms[1].S), "no roster, names or ids broadcast");
+assert.ok(![host, bob, cat].some((id) => JSON.stringify(rooms[1].S).includes(id)), "no id anywhere in what a player is sent");
+// who is who: a name and an animal each, in name order; an animal belongs to one person
+const who = (name) => rooms[0].S.people.find((p) => p.name === name);
+assert.deepEqual(rooms[1].S.people.map((p) => [p.name, p.icon, p.me]), [["Bob", "🐼", true], ["Cat", "🐸", false], ["Hana", "🦊", false]],
+  "the roster: a taken animal becomes the first free one, junk is never shown, each client knows its own row");
+rooms[1].send("me", { name: "  Bobby <b>  ", icon: "🦁" });
+await until(() => who("Bobby <b>")?.icon === "🦁", "a player renames and picks an animal (names are plain text)");
+rooms[1].send("me", { name: "Bobby", icon: "🦊" }); // Hana's
+await until(() => who("Bobby"), "renamed again");
+assert.equal(who("Bobby").icon, "🦁", "asking for someone else's animal keeps your own");
+rooms[1].send("me", { name: "", icon: "nope" });
+await until(() => who("Lion"), "no name = the animal's name");
+rooms[1].send("me", { name: "Bob", icon: "🐼" });
+await until(() => who("Bob")?.icon === "🐼", "back to Bob the panda");
 // the invite link joins by the run's random key, never the host id
 assert.match(rooms[1].S.joinKey, /^[A-Z]{4}$/, "four-letter join code");
 assert.equal((await fetch(`http://${base}/api/join/${rooms[1].S.joinKey.toLowerCase()}`)).status, 200, "code is case-insensitive");
@@ -111,7 +127,8 @@ const junk = await join("test-junk", odd.id);
 let junkClosed = null;
 junk.onLeave((code) => (junkClosed = code));
 await until(() => rooms[0].S.here === 4, "junk joined");
-junk.send("vote", null); junk.send("vote", "a"); junk.send("vote", { side: { a: 1 } }); junk.send("nonsense", 1);
+junk.send("vote", null); junk.send("vote", "a"); junk.send("vote", { side: { a: 1 } });
+junk.send("me", null); junk.send("me", "x"); junk.send("me", { name: { a: 1 }, icon: [] }); junk.send("nonsense", 1);
 rooms[0].send("advance", null); rooms[0].send("play", null);
 await until(() => junkClosed !== null, "junk client kicked for the unknown message type");
 await until(() => rooms[0].S.here === 3, "junk gone");
@@ -187,7 +204,7 @@ if (rooms[0].S.phase === "voting" && !rooms[0].S.revealed) {
   await until(() => rooms[0].S.timer && rooms[0].S.timer.secs === 1, "countdown broadcast");
   await until(() => rooms[0].S.revealed, "countdown ended voting");
   // 0-0 is a tie: one player is picked to call the coin, and the coin, not the host, decides
-  await until(() => rooms[0].S.coin && rooms[0].S.coin.pending, "coin offered");
+  await until(() => rooms.every((r) => r.S.coin && r.S.coin.pending), "coin offered"); // every room, not just the host's: the next line reads them all
   const caller = rooms.find((r) => r.S.coin && r.S.coin.mine), bystander = rooms.find((r) => !(r.S.coin && r.S.coin.mine));
   assert.ok(caller, "one player holds the call");
   bystander.send("call", { call: "heads" }); await sleep(300);

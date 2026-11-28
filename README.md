@@ -23,17 +23,20 @@ accounts and no database.
   researched the same way. Owners get an **Edit** screen for repairs only.
 - **Host it** from the home page. The seeding is shuffled when you start. Every open game has a
   four-letter join code: friends type it under **Join** in the nav, or follow the invite link,
-  which carries the same code. There is no public list of open games, and nobody is asked for a name.
+  which carries the same code. There is no public list of open games. The first time you join one
+  you type a name and pick one of twenty animals; that is how the room sees you, and you can
+  change either from the key under the score.
 - **Stream it**: the host's **Stage** button opens a read-only page for an OBS browser source:
   title-only cards, the live vote bar, the countdown, the join code top right and the head count
   bottom right. When voting ends the winner winds up, knocks the loser off screen and slides to
   the centre. No video and no buttons. Clips play on the host's and the viewers' own devices, each listener at their own volume; the
-  host keeps the playing window out of the capture. Nobody ever sees who voted for what, only the
-  totals. The host can start a 15, 30 or 60 second countdown once a clip has had its time; it
+  host keeps the playing window out of the capture. The stage shows the totals only. The host can start a 15, 30 or 60 second countdown once a clip has had its time; it
   ends voting by itself.
 - **Each matchup** shows both entries' pictures, a stats line and the case for each, and the
-  host can play either clip for everyone. People vote, votes stay hidden; the host clicks
-  **Reveal**, then **Advance**s the winner. A tie goes to a coin: one random voter calls heads or
+  host can play either clip for everyone. People vote, and each voter's animal lands on the card
+  they picked, so the whole room sees who voted for what as it happens; one line under the score
+  says who is which animal. (`T.liveSides` in `src/GameRoom.js` holds the sides back until voting
+  ends instead.) The host ends the voting, then **Advance**s the winner. A tie goes to a coin: one random voter calls heads or
   tails for their side, the server flips, the coin spins on the stage and every screen gets the
   result (the server calls heads for a caller who walks away after 20 s).
 - **When it's over** the champion screen shows the whole bracket as one picture, with a link to
@@ -49,7 +52,8 @@ open `?claim=<your id>` there once. Accounts are the step after that.
 Requests are built by a Claude Code scheduled task on the maintainer's PC (`bracket-requests`,
 every 8 hours). It follows `deploy/REQUEST-RUNNER.md`: fetch pending requests, run
 `deploy/research-workflow.js` (plan the criteria and size, build and check the field with
-Wikipedia pictures and verified clips, write and fact-check a stats line and case per entry),
+Wikipedia pictures and verified clips, have an independent judge confirm each entry is shown in
+the version its name promises, write and fact-check a stats line and case per entry),
 import with `scripts/import-bracket.js`, eyeball the covers, `deploy/sync-data.sh` to publish,
 then mark the request done with the admin token (`.admin-token` locally, `ADMIN_TOKEN` in the
 service's environment on the server).
@@ -94,8 +98,10 @@ and the public name count as two different people.
 ### Limits and hardening (from the pre-launch security review)
 - One bad message can't take the server down: the room catches handler errors, and Colyseus
   drops a player who sends more than 20 messages a second or an unknown message type.
-- Creator and host IDs never leave the server; the API returns a `mine` flag, a join code
-  resolves to a room ID, and vote ownership is never sent to other clients.
+- Creator, host and player IDs never leave the server; the API returns a `mine` flag, a join code
+  resolves to a room ID, and players see each other as a name and an animal. Names are stripped
+  of invisible characters, capped at 20 and shown as plain text; only the twenty built-in animals
+  are accepted; a room past 40 people sends totals only.
 - Growth caps: 60 writes a minute per IP address, 2000 brackets and 5000 saved games in total
   (`MAX_BRACKETS` / `MAX_GAMES` in `src/store.js`). Per-user quotas belong with accounts.
 - Entry pictures must be `https://` links to a named host, and are fetched with no referrer.

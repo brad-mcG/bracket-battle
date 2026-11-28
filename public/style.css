@@ -215,7 +215,7 @@ input.code { width: 6ch; text-align: center; font-size: 30px; font-weight: 800; 
 .clock span { position: relative; display: block; text-align: center; font-weight: 800; font-size: 12px; line-height: 18px; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
 .presets { display: inline-flex; gap: 4px; align-items: center; color: var(--muted); font-size: 12px; }
 button.tiny { padding: 1px 8px; font-size: 11px; line-height: 1.5; border-radius: 999px; color: var(--muted); }
-.matchup { display: grid; grid-template-columns: 1fr auto 1fr; gap: 28px; align-items: stretch; margin: 16px 0; padding: 0 12px; } /* room for the leading card to grow 3% and keep a margin */
+.matchup { display: grid; grid-template-columns: 1fr auto 1fr; gap: 28px; align-items: stretch; margin: 16px 0 24px; padding: 0 12px; } /* room for the leading card to grow 3% and keep a margin */
 .vs { align-self: center; font-weight: 700; color: var(--muted); }
 .card { background: var(--panel); border: 2px solid var(--line); border-radius: 10px; padding: 14px;
   display: flex; flex-direction: column; gap: 10px; }
@@ -249,7 +249,7 @@ ol.edit-list li.entry textarea, ol.edit-list li.entry input.stats { flex: 1 1 10
 .card .foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; } /* links + vote at the foot, level across both cards */
 .card .foot .wiki { margin-left: auto; } /* YouTube on the left, Wikipedia on the right */
 /* the tug of war: two colours pushing against each other, the counts at the ends */
-.tug { display: grid; grid-template-columns: 3ch 1fr 3ch; align-items: center; gap: 12px; max-width: 900px; margin: 4px auto 10px; }
+.tug { display: grid; grid-template-columns: 3ch 1fr 3ch; align-items: center; gap: 12px; max-width: 900px; margin: 4px auto 6px; }
 .tug .n { font-size: 30px; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; }
 .tug .n.a { color: var(--a); } .tug .n.b { color: var(--b); }
 .tug .bar { display: flex; height: 16px; border-radius: 8px; overflow: hidden; background: var(--line); }
@@ -257,6 +257,29 @@ ol.edit-list li.entry textarea, ol.edit-list li.entry input.stats { flex: 1 1 10
 .tug .fb { flex: 1; background: var(--b); }
 .tug.empty .fa, .tug.empty .fb { background: var(--line); }
 .tug.empty .n { color: var(--muted); }
+/* who voted for what: each voter's animal rides the bottom edge of the card they picked, in that side's colour */
+.ani { font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; line-height: 1; }
+.card .voters { position: absolute; left: 10px; right: 10px; bottom: -21px; display: flex; justify-content: center; pointer-events: none; }
+.card .voters .ani { pointer-events: auto; flex: none; width: 30px; height: 30px; display: grid; place-items: center; margin: 0 2px; font-size: 17px; border-radius: 50%; background: var(--panel); border: 2px solid var(--line); cursor: default; }
+.card.a .voters .ani { border-color: var(--a); } .card.b .voters .ani { border-color: var(--b); }
+.card .voters .ani.me { box-shadow: 0 0 0 2px var(--text); } /* you, with the same white ring as your card */
+.card .voters .ani.pop { animation: pop .35s cubic-bezier(.2, .8, .2, 1); }
+.card .voters:has(.ani:nth-child(11)) .ani { margin: 0 -5px; } /* a crowd overlaps instead of running off the card */
+/* the key: who is which animal, one quiet line under the score and the host's controls; a name is dim until that person has voted */
+.key { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; max-width: 900px; margin: 10px auto; font-size: 13px; color: var(--muted); }
+.key .who { display: inline-flex; align-items: center; gap: 5px; opacity: .45; transition: opacity .3s; }
+.key .who.in { opacity: 1; }
+.key .who .ani { font-size: 16px; }
+.key .who .nm { max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.key button.who { background: none; padding: 0; border-radius: 0; font: inherit; color: var(--text); }
+.key button.who:hover { filter: none; text-decoration: underline; }
+/* the "who are you" box: a name and twenty animals */
+.namebox.who input { width: 100%; font-size: 17px; text-align: center; }
+.animals { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 14px 0; }
+.animal { aspect-ratio: 1; padding: 0; font-size: 30px; border-radius: 12px; background: var(--bg); border: 2px solid transparent; }
+.animal:hover:not(:disabled) { filter: none; border-color: var(--muted); }
+.animal.on, .animal.on:hover { border-color: var(--win); background: rgba(111, 211, 138, .14); }
+.animal:disabled { opacity: .22; }
 .center { text-align: center; }
 .champ { text-align: center; padding: 24px; }
 .champ .cover { display: block; margin: 12px auto; max-width: min(320px, 80%); max-height: 400px; border-radius: 8px; }
